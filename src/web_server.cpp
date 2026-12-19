@@ -193,6 +193,40 @@ void CANWebServer::begin() {
         }
     });
 
+    // Snapshot of every seen CAN ID: one row per bus it was received on,
+    // plus any blocked IDs not yet seen (bus left empty).
+    server.on("/api/state.csv", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        if (can_bridge == nullptr || can_bridge->getAnalysis() == nullptr) {
+            request->send(400, "text/plain", "No bridge available");
+            return;
+        }
+        auto analysis = can_bridge->getAnalysis();
+        auto blocked_ids = can_bridge->get_blocked_ids();
+        String csv = "can_id,bus_id,blocked\n";
+        char line[32];
+        for (uint32_t can_id : analysis->getActiveCAN_IDs()) {
+            auto stats = analysis->getStats(can_id);
+            int blocked = std::find(blocked_ids.begin(), blocked_ids.end(), can_id) != blocked_ids.end() ? 1 : 0;
+            if (stats.can0_count > 0) {
+                snprintf(line, sizeof(line), "0x%03lX,0,%d\n", (unsigned long)can_id, blocked);
+                csv += line;
+            }
+            if (stats.can1_count > 0) {
+                snprintf(line, sizeof(line), "0x%03lX,1,%d\n", (unsigned long)can_id, blocked);
+                csv += line;
+            }
+        }
+        for (uint32_t can_id : blocked_ids) {
+            if (analysis->getStats(can_id).message_count == 0) {
+                snprintf(line, sizeof(line), "0x%03lX,,1\n", (unsigned long)can_id);
+                csv += line;
+            }
+        }
+        AsyncWebServerResponse *resp = request->beginResponse(200, "text/csv", csv);
+        resp->addHeader("Cache-Control", "no-store");
+        request->send(resp);
+    });
+
     // API endpoint to get detailed payload data for selected CAN ID
     server.on("/api/payload_detail", HTTP_GET, [this](AsyncWebServerRequest *request) {
         if (request->hasParam("id")) {
@@ -1021,6 +1055,9 @@ const char* CANWebServer::generateMainPage() {
             </span>
             <span class="message-count">Messages: <span id="total-messages">0</span></span>
             <button id="serial-log-btn" class="btn small" onclick="toggleSerialLogging()" style="background:#e67e22;border-color:#e67e22">⬤ Serial Log</button>
+            <button class="btn small secondary" onclick="saveBridgeState()" title="Download CAN ID / bus / blocked state as CSV">&#128190; Save State</button>
+            <button class="btn small secondary" onclick="document.getElementById('state-file').click()" title="Load a saved state CSV and apply its block list">&#128194; Load State</button>
+            <input type="file" id="state-file" accept=".csv,text/csv" style="display:none" onchange="loadBridgeState(this)">
             <a href="/tx" class="btn small secondary" style="text-decoration:none">&#128257; TX Sched</a>
             <a href="/markers" class="btn small secondary" style="text-decoration:none">&#128204; Markers</a>
             <a href="/config" class="btn small secondary" style="text-decoration:none">&#9881; Config</a>
@@ -3116,6 +3153,62 @@ function updateSerialLogBtn(active, info) {
         btn.style.borderColor = '#7f8c8d';
         btn.textContent = '\u25CB Serial Log';
     }
+}
+
+function saveBridgeState() {
+    fetch('/api/state.csv', { cache: 'no-store' })
+        .then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+        .then(blob => {
+            const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+            let name = prompt('Save state as:', 'can-bridge-state-' + ts + '.csv');
+            if (name === null) return;  /* cancelled */
+            name = name.trim() || ('can-bridge-state-' + ts + '.csv');
+            if (!/\.csv$/i.test(name)) name += '.csv';
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = name;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        })
+        .catch(e => alert('Save state failed: ' + e.message));
+}
+
+/* Load a state CSV (can_id,bus_id,blocked) and make the bridge's block list
+   match it exactly: IDs marked blocked=1 are blocked, everything else that is
+   currently blocked is unblocked. */
+function loadBridgeState(input) {
+    const file = input.files && input.files[0];
+    input.value = '';  /* allow re-loading the same file */
+    if (!file) return;
+    const sock = analyzer && analyzer.socket;
+    if (!sock || sock.readyState !== WebSocket.OPEN) {
+        alert('WebSocket not connected - cannot apply state.');
+        return;
+    }
+    const norm = id => '0x' + parseInt(id, 16).toString(16);
+    file.text().then(text => {
+        const want = new Set();
+        let rows = 0;
+        for (const raw of text.split(/\r?\n/)) {
+            const line = raw.trim();
+            if (!line || /^can_id/i.test(line)) continue;
+            const [id, , blocked] = line.split(',').map(f => f.trim());
+            if (!/^(0x)?[0-9a-f]+$/i.test(id)) continue;
+            rows++;
+            if (blocked === '1') want.add(norm(id));
+        }
+        if (rows === 0) throw new Error('no CAN ID rows found');
+        return fetch('/api/blocked_list', { cache: 'no-store' })
+            .then(r => r.json())
+            .then(cur => {
+                const have = new Set((cur.blocked_ids || []).map(norm));
+                let nb = 0, nu = 0;
+                for (const id of have) if (!want.has(id)) { sock.send('unblock:' + id); nu++; }
+                for (const id of want) if (!have.has(id)) { sock.send('block:' + id); nb++; }
+                analyzer.addActivity('Loaded state ' + file.name + ': ' + want.size +
+                    ' blocked (' + nb + ' added, ' + nu + ' removed)');
+            });
+    }).catch(e => alert('Load state failed: ' + e.message));
 }
 
 function toggleSerialLogging() {
