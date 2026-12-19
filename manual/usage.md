@@ -301,7 +301,7 @@ one person can drive while another taps.
 
 ## 7. Logging to SavvyCAN over USB
 
-Connect the SPUD's USB port to your computer and use **115200 baud**. Choose the
+Connect the SPUD's USB port to your computer and use **921600 baud**. Choose the
 format under **⚙ Config → Serial logging**. It applies straight away:
 
 | Mode | Use |
@@ -309,6 +309,7 @@ format under **⚙ Config → Serial logging**. It applies straight away:
 | **CAN Diagnostics** | No frame log. A bus health report every few seconds: error counters, bus state, and wiring/termination advice. Use this when commissioning. |
 | **SavvyCAN CSV** | Save the serial output to a `.csv` file, then in SavvyCAN use *File → Load Log File → GVRET Logs*. |
 | **Binary GVRET** | Live capture in SavvyCAN: *Add New Device Connection → GVRET Serial* and pick the COM port. If the connection drops, turn off *Validate Communications* in SavvyCAN's settings. |
+| **REV** | Plain text, one line per frame, the same format as spud-diy's `examples/can-logging`. Easy to read, diff and keep in git. See [Capturing a REV log](#capturing-a-rev-log). |
 
 CSV and GVRET log both buses; the `Bus` column (0 or 1) tells them apart.
 Frames sent by the [TX Scheduler](#5-tx-scheduler-sending-frames) are logged
@@ -319,6 +320,36 @@ The **⬤ Serial Log** button on the dashboard starts and stops serial output
 without restarting the unit. Hover over it to see the current format. It is
 always off after a reboot. In **Binary GVRET** mode it also
 switches on by itself when SavvyCAN connects.
+
+The button only controls what the unit sends. Something on the computer still
+has to read the USB port and save it — a serial monitor, SavvyCAN, or the
+capture script below.
+
+### Capturing a REV log
+
+```
+tools/rev_capture.sh -H <unit address> -o logs
+```
+
+This saves to `logs/yyyymmdd-HHMMSS.txt` (the time the capture started).
+With `-H` it also switches the unit to REV and turns Serial Log on, and off
+again when you press Ctrl+C. Without `-H`, press **⬤ Serial Log** yourself.
+Use `-p /dev/ttyUSB0` if more than one serial port is plugged in.
+
+Each frame is one line:
+
+```
+56734 100 0 Rx 1 8 00 00 00 3c 00 00 00 00
+```
+
+time in ms since boot, ID (hex), extended (0/1), Rx/Tx, bus, length, data
+bytes. Every other line starts with `#`, including a status line every 5 s
+with the number of frames received on each bus. To open the log in SavvyCAN,
+convert it with `rev2gvret.py` from spud-diy `examples/can-logging`:
+
+```
+python rev2gvret.py 20261220-143005.txt 20261220-143005.csv
+```
 
 ---
 
@@ -349,7 +380,7 @@ switches on by itself when SavvyCAN connects.
 | Errors or bus-off | Speed or frame-type mismatch, or wrong [termination](setup.md#3-termination). |
 | Dashboard is slow or keeps disconnecting | Too many devices are connected. Keep it to two (see [section 3](#several-people-or-browsers-on-one-unit)). |
 | OTA page is greyed out | CAN traffic is flowing. Switch the vehicle off or unplug CAN. |
-| SavvyCAN won't connect | Use **Binary GVRET** mode, the right COM port and 115200 baud, and turn off *Validate Communications* in SavvyCAN. |
+| SavvyCAN won't connect | Use **Binary GVRET** mode, the right COM port and 921600 baud, and turn off *Validate Communications* in SavvyCAN. |
 
 ---
 

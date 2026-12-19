@@ -793,6 +793,10 @@ void CANWebServer::begin() {
             if (g_serial_mode == 1) {
                 // CSV mode — print header so the saved file is directly importable
                 Serial.println("Time Stamp,ID,Extended,Dir,Bus,LEN,D1,D2,D3,D4,D5,D6,D7,D8");
+            } else if (g_serial_mode == 3) {
+                // REV log — '#' lines are skipped by rev2gvret.py
+                Serial.printf("# %lu REV log started: <time ms> <id> <ext> <Rx|Tx> <bus> <len> <data...>\n",
+                              (unsigned long)millis());
             } else if (g_serial_mode == 0) {
                 // Diagnostics mode — announce so the user knows output is live
                 Serial.println("# CAN Diagnostics logging started");
@@ -804,7 +808,7 @@ void CANWebServer::begin() {
     });
 
     /* /api/set_serial_mode — change serial output mode immediately, no reboot.
-       POST: serial_mode=0|1|2  (0=Diag, 1=CSV, 2=Binary GVRET)
+       POST: serial_mode=0|1|2|3  (0=Diag, 1=CSV, 2=Binary GVRET, 3=REV)
        Saves to NVS so the mode survives a reboot. */
     server.on("/api/set_serial_mode", HTTP_POST, [](AsyncWebServerRequest *request) {
         if (!request->hasParam("serial_mode", true)) {
@@ -812,7 +816,7 @@ void CANWebServer::begin() {
             return;
         }
         uint8_t m = (uint8_t)request->getParam("serial_mode", true)->value().toInt();
-        if (m > 2) m = 1;
+        if (m > 3) m = 1;
         g_serial_mode = m;
         g_cfg.serial_mode = m;
         // Persist so it survives reboot
@@ -3141,7 +3145,7 @@ function updateSerialLogBtn(active, info) {
     const btn = document.getElementById('serial-log-btn');
     if (!btn) return;
     if (info && info.serial_mode !== undefined) {
-        const fmt = ['Diagnostics', 'SavvyCAN CSV', 'Binary GVRET'][info.serial_mode] || '?';
+        const fmt = ['Diagnostics', 'SavvyCAN CSV', 'Binary GVRET', 'REV'][info.serial_mode] || '?';
         btn.title = 'Serial output: ' + fmt + ' (change on the Config page)';
     }
     if (active) {
@@ -3318,6 +3322,15 @@ select:focus,input[type=text]:focus{outline:none;border-color:#3498db}
     page += R"html(> Binary GVRET</label>
       <div class="desc">Live capture. In SavvyCAN: Add New Device Connection &rarr; GVRET Serial &rarr;
         this COM port. Logging starts by itself when SavvyCAN connects.</div>
+    </div>
+    <div class="row">
+      <label><input type="radio" name="serial_mode_live" value="3")html";
+    page += (g_serial_mode == 3) ? " checked" : "";
+    page += R"html(> REV</label>
+      <div class="desc">One line per frame: <code>&lt;ms&gt; &lt;id&gt; &lt;ext&gt; &lt;Rx|Tx&gt; &lt;bus&gt; &lt;len&gt; &lt;data...&gt;</code>
+        (same as spud-diy <code>examples/can-logging</code>). Capture with
+        <code>tools/rev_capture.sh</code> (saves <code>yyyymmdd-HHMMSS.txt</code>), convert with <code>rev2gvret.py</code>.
+        Other lines start with <code>#</code>, including a receive-count status line every 5 s.</div>
     </div>
     <div class="row">
       <label><input type="radio" name="serial_mode_live" value="0")html";

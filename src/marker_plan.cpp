@@ -53,8 +53,8 @@ void MarkerPlan::mark() {
     buf[6] = total;
     buf[7] = MARKER_MAGIC;
 
-    if (g_serial_mode == 1 || g_serial_mode == 2) {
-        /* Embed as a real frame in the CSV / GVRET stream. */
+    if (g_serial_mode != 0) {
+        /* Embed as a real frame in the CSV / GVRET / text log stream. */
         print_can_mesg(0, MARKER_CAN_ID, 8, buf);
     } else {
         /* Diagnostics mode — emit human-readable text. */

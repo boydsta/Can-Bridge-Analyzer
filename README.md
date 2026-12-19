@@ -128,13 +128,14 @@ and the running firmware is left unchanged.
 
 ## Serial Logging
 
-Connect a USB serial monitor at **115200 baud**.
+Connect a USB serial monitor at **921600 baud**.
 
 | Mode | Description |
 |------|-------------|
 | 0 — Diagnostics | Bus health, error counters, performance stats |
 | 1 — SavvyCAN CSV | Save output to `.csv` and import via *File → Load Log File → GVRET Logs* |
 | 2 — Binary GVRET | Live connection in SavvyCAN via *Add New Device → GVRET Serial* |
+| 3 — REV | One text line per frame (`<ms> <id> <ext> <Rx\|Tx> <bus> <len> <data...>`), same as spud-diy `examples/can-logging`. Capture with `tools/rev_capture.sh`, convert with `rev2gvret.py` |
 
 The format is set on the Config page and applies without rebooting. Both buses
 are logged; TX Scheduler frames are marked `Tx`.

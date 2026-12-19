@@ -55,6 +55,8 @@ const unsigned long k_ota_quiet_ms = 3000;
 /* Per-bus status for the web UI. Written by loop() only; error counters are
    sampled there (not from the web task) because reading them needs SPI. */
 static volatile unsigned long s_bus_last_rx_ms[2] = {0, 0};
+/* Frames received per bus since boot — reported in the REV log status line. */
+static uint32_t s_bus_rx_count[2] = {0, 0};
 static volatile uint8_t s_bus_tec[2]   = {0, 0};
 static volatile uint8_t s_bus_rec[2]   = {0, 0};
 static volatile uint8_t s_bus_state[2] = {0, 0};
@@ -80,6 +82,8 @@ static SemaphoreHandle_t s_serial_log_mutex = nullptr;
  *  0 = CAN Diagnostics  — debug prints + periodic bus health report.
  *  1 = SavvyCAN CSV     — text CSV, save to file then import in SavvyCAN.
  *  2 = Binary GVRET     — binary protocol, connect SavvyCAN live via serial.
+ *  3 = REV              — text, one line per frame, same format as spud-diy
+ *                         examples/can-logging; convert with rev2gvret.py.
  *  Loaded from NVS at boot; updated by /api/set_config. */
 volatile uint8_t g_serial_mode = 1;
 
@@ -370,6 +374,23 @@ void print_can_mesg(unsigned short bus, long unsigned int id, unsigned short len
     if (s_serial_log_mutex) xSemaphoreGive(s_serial_log_mutex);
     return;
   }
+  if (g_serial_mode == 3) {
+    /* REV text log (spud-diy examples/can-logging):
+         <time ms> <id hex> <ext 0/1> <Rx|Tx> <bus> <len> <data bytes hex...>
+       Any other line starts with '#'. Built in one buffer, written in one go. */
+    char line[24 + 6 * 11 + 3 * 64 + 2];
+    uint8_t n_data = (len > 64) ? 64 : (uint8_t)len;
+    int n = snprintf(line, sizeof(line), "%lu %lx %u %s %u %u",
+                     (unsigned long)millis(), id, (id > 0x7FF) ? 1u : 0u,
+                     tx ? "Tx" : "Rx", (unsigned)bus, (unsigned)n_data);
+    for (uint8_t i = 0; i < n_data; i++) {
+      n += snprintf(line + n, sizeof(line) - n, " %02x", buf[i]);
+    }
+    line[n++] = '\n';
+    Serial.write((const uint8_t *)line, n);
+    if (s_serial_log_mutex) xSemaphoreGive(s_serial_log_mutex);
+    return;
+  }
   /* Mode 1: SavvyCAN native CSV — save to .csv, import via File → Load Log File → GVRET Logs.
      Header:  Time Stamp,ID,Extended,Dir,Bus,LEN,D1,D2,D3,D4,D5,D6,D7,D8
      Timestamp in microseconds; ID uppercase zero-padded 8-digit hex;
@@ -381,6 +402,24 @@ void print_can_mesg(unsigned short bus, long unsigned int id, unsigned short len
     Serial.printf(",%02X", (i < len) ? buf[i] : 0);
   }
   Serial.print(",\n");
+  if (s_serial_log_mutex) xSemaphoreGive(s_serial_log_mutex);
+}
+
+/**
+ * @brief REV log status line, every 5 s while logging in mode 3.
+ * @details A '#' line (ignored by rev2gvret.py) with per-bus receive counts,
+ *          so a capture with no frames shows whether the buses are silent.
+ */
+static void print_text_log_status() {
+  static unsigned long last_ms = 0;
+  if (!g_serial_logging || g_serial_mode != 3) return;
+  unsigned long now = millis();
+  if (now - last_ms < 5000) return;
+  last_ms = now;
+  if (s_serial_log_mutex) xSemaphoreTake(s_serial_log_mutex, portMAX_DELAY);
+  Serial.printf("# %lu STATUS rx_bus0=%lu rx_bus1=%lu bus0=%s bus1=%s\n", now,
+                (unsigned long)s_bus_rx_count[0], (unsigned long)s_bus_rx_count[1],
+                can0_success ? "ok" : "off", can1_success ? "ok" : "off");
   if (s_serial_log_mutex) xSemaphoreGive(s_serial_log_mutex);
 }
 
@@ -546,6 +585,7 @@ void handle_incoming_can() {
       if (can_bridge != nullptr) {
         can_bridge->onMessageReceived(frame, 0);
       }
+      s_bus_rx_count[0]++;
       if (serial_log_frames()) {
         print_can_mesg(0, frame.id, frame.len, frame.data);
       }
@@ -565,6 +605,7 @@ void handle_incoming_can() {
       if (can_bridge != nullptr) {
         can_bridge->onMessageReceived(frame, 1);
       }
+      s_bus_rx_count[1]++;
       if (serial_log_frames()) {
         print_can_mesg(1, frame.id, frame.len, frame.data);
       }
@@ -584,7 +625,9 @@ void setup() {
   pinMode(CS0, OUTPUT); digitalWrite(CS0, HIGH);
   pinMode(CS1, OUTPUT); digitalWrite(CS1, HIGH);
 
-  Serial.begin(115200);
+  /* 921600 so frame logging keeps up with a busy bus — at 115200 the serial
+     writes block and stall the bridge loop. Must match monitor_speed. */
+  Serial.begin(921600);
   if (g_serial_logging && g_serial_mode == 0) {
     Serial.println("=========================================================");
     Serial.println("CAN Bridge Analyzer");
@@ -796,6 +839,7 @@ void loop() {
   unsigned long can_start = micros();
   handle_incoming_can();
   unsigned long can_end = micros();
+  print_text_log_status();
   perf_stats.update_handle_can(can_end - can_start);
 
   if (can_bridge != nullptr) {

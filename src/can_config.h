@@ -93,7 +93,7 @@ static const uint8_t k_default_preset = 2;  // 500 kbps CAN 2.0
 // ---------------------------------------------------------------------------
 struct CANConfig {
   uint8_t  bus_preset;     ///< Index into k_bus_presets[] — encodes speed + frame type
-  uint8_t  serial_mode;     ///< 0=Diagnostics  1=SavvyCAN CSV  2=Binary GVRET
+  uint8_t  serial_mode;     ///< 0=Diagnostics  1=SavvyCAN CSV  2=Binary GVRET  3=REV
   char     wifi_ssid[33];   ///< WiFi AP SSID (max 32 chars) — own hotspot, also the fallback
   char     wifi_pass[64];   ///< WiFi AP password; empty = open network
   char     active_dbcs[256]; ///< Comma-separated list of active DBC files (e.g. "leaf.dbc,tesla.dbc"); empty = none
@@ -131,6 +131,7 @@ inline CANConfig load_can_config() {
   cfg.bus_preset   = (uint8_t)prefs.getUChar("bus_preset", k_default_preset);
   if (cfg.bus_preset >= k_num_presets) cfg.bus_preset = k_default_preset;
   cfg.serial_mode  = (uint8_t)prefs.getUChar("ser_mode", 1);
+  if (cfg.serial_mode > 3) cfg.serial_mode = 1;
   String ss = prefs.getString("wifi_ssid", "CanBridgeAnalyzer");
   strncpy(cfg.wifi_ssid, ss.c_str(), sizeof(cfg.wifi_ssid) - 1);
   cfg.wifi_ssid[sizeof(cfg.wifi_ssid) - 1] = '\0';
